@@ -372,3 +372,19 @@ dialog form { padding: 22px 22px 18px; display: grid; gap: 16px; }
 .tl-legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
 .tl-legend i { position: relative; display: inline-block; width: 22px; height: 10px; top: 0; vertical-align: middle; margin-right: 6px; border-radius: 5px; }
 .tl-legend i.tl-trip { position: relative; border-radius: 2px; }
+
+/* ---------- suggestions, slimmer chrome ---------- */
+.kind-starts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+.filters .spacer { flex: 1; }
+details.export { padding: 12px 20px; }
+details.export > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+details.export > summary::-webkit-details-marker { display: none; }
+details.export > summary::before { content: '▸'; color: var(--muted); }
+details.export[open] > summary::before { content: '▾'; }
+details.export > summary h3 { font-size: 1rem; }
+details.export[open] { padding-bottom: 18px; }
+.settings-link { font-size: .82rem; color: var(--muted); text-decoration: none; }
+.settings-link:hover, .settings-link[aria-current="page"] { color: var(--ink); text-decoration: underline; }
+@media (max-width: 860px) {
+  .rail-foot .settings-link { grid-column: 1 / -1; }
+}

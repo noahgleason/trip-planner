@@ -2,7 +2,7 @@ import {
   applyOps, emptyState, dayDate, tripLength, cityForDay, dueDate, addDays, parseDate,
   daysBetween, buildICS, googleCalLink,
 } from './shared/core.js';
-import { READINESS, CATEGORIES, seedState } from './shared/seed.js';
+import { READINESS, KINDS, seedState } from './shared/seed.js';
 
 // ---------------------------------------------------------------- state & sync
 const LS = {
@@ -16,7 +16,7 @@ let mode = 'loading'; // 'shared' | 'local' | 'loading'
 let me = LS.get(LS.who) || '';
 let saving = 0;
 let lastError = '';
-const ui = { stopCountry: 'All', stopCat: 'All', stopSort: 'votes', showDone: false };
+const ui = { kind: 'All', stopSort: 'votes', showDone: false };
 
 const $ = (s, el = document) => el.querySelector(s);
 const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -150,12 +150,15 @@ const initials = (n) => String(n).split(/\s+/).map((w) => w[0]).join('').slice(0
 const avatar = (n) => `<span class="avatar" style="background:${color(n)}" title="${h(n)}">${h(initials(n))}</span>`;
 
 // ---------------------------------------------------------------- rendering
-const views = { overview, dates, deadlines, stops, itinerary, crew, flights, notes, settings };
+const views = { overview, dates, suggestions, stops: suggestions, deadlines, itinerary, crew, flights, notes, settings };
+// Pages that aren't in the sidebar light up the section they belong to.
+const NAV_PARENT = { deadlines: 'overview', notes: 'overview', flights: 'crew', stops: 'suggestions' };
 
 function render() {
   const route = (location.hash || '#overview').slice(1).split('/')[0];
   const view = views[route] ? route : 'overview';
-  document.querySelectorAll('.nav a').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href') === `#${view}` ? 'page' : 'false'));
+  const navView = NAV_PARENT[view] || view;
+  document.querySelectorAll('.nav a, .rail-foot .settings-link').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href') === `#${navView}` ? 'page' : 'false'));
   $('#brand-name').textContent = S().tripName || 'Trip planner';
   document.title = `${S().tripName || 'Trip'} planner`;
   renderWho();
@@ -216,7 +219,6 @@ function overview() {
     .map((d) => ({ ...d, due: dueDate(s, d) }))
     .sort((a, b) => a.due.localeCompare(b.due))
     .slice(0, 5);
-  const crewN = state.crew.length;
   const top = [...state.stops].sort((a, b) => score(b) - score(a)).filter((x) => score(x) > 0).slice(0, 5);
   const pinned = state.notes.filter((n) => n.pinned);
 
@@ -231,7 +233,7 @@ function overview() {
     <div class="route-legend"><span><i style="background:var(--japan)"></i>Japan</span><span><i style="background:var(--china)"></i>China</span><span><i style="background:repeating-linear-gradient(90deg,var(--japan) 0 6px,transparent 6px 9px,var(--china) 9px 15px,transparent 15px 18px)"></i>Flight between countries</span></div>
   </section>` : `<section class="route sheet route-empty" aria-label="Route">
     <h2>No cities yet</h2>
-    <p class="muted">Everything starts from scratch. Suggest places on <a href="#stops">Stops &amp; votes</a>, vote for the ones you want, then add the winning cities to the route in <a href="#settings">Trip settings</a>.</p>
+    <p class="muted">Everything starts from scratch. Add places on <a href="#suggestions">Suggestions</a>, vote for the ones you want, then add the winning cities to the route in <a href="#settings">Trip settings</a>.</p>
   </section>`}
   <div class="ov-grid">
     <section>
@@ -244,18 +246,9 @@ function overview() {
       </ul>
     </section>
     <section>
-      <h2>Crew readiness <a href="#crew">Checklist</a></h2>
-      <div class="sheet" style="padding:12px 16px">
-        ${crewN ? READINESS.map((r) => {
-          const done = state.crew.filter((c) => c.checks && c.checks[r.key]).length;
-          return `<div style="margin:6px 0 10px"><div class="small" style="display:flex;justify-content:space-between"><span>${h(r.label)}</span><strong>${done}/${crewN}</strong></div><div class="bar"><span style="width:${(done / crewN) * 100}%"></span></div></div>`;
-        }).join('') : '<p class="muted">Nobody has added their name yet. <a href="#crew">Add the crew</a></p>'}
-      </div>
-    </section>
-    <section>
-      <h2>Most wanted stops <a href="#stops">Vote</a></h2>
+      <h2>Top suggestions <a href="#suggestions">All suggestions</a></h2>
       <ul class="mini-list sheet" style="padding:4px 16px">
-        ${top.length ? top.map((t) => `<li><span class="date">${score(t)} vote${score(t) === 1 ? '' : 's'}</span><span class="grow">${h(t.name)} <span class="muted small">${h(t.city)}</span></span></li>`).join('') : (state.stops.length ? '<li class="muted">No votes yet. Head to Stops and vote for what you want to do.</li>' : '<li class="muted">No places suggested yet. <a href="#stops">Suggest the first one</a>.</li>')}
+        ${top.length ? top.map((t) => `<li><span class="date">${score(t)} vote${score(t) === 1 ? '' : 's'}</span><span class="grow">${h(t.name)} <span class="muted small">${h([t.kind, t.city].filter(Boolean).join(', '))}</span></span></li>`).join('') : (state.stops.length ? '<li class="muted">No votes yet. <a href="#suggestions">Vote for what you want to do</a>.</li>' : '<li class="muted">Nothing suggested yet. <a href="#suggestions">Add the first one</a>.</li>')}
       </ul>
     </section>
     <section>
@@ -408,39 +401,44 @@ function deadlines() {
     + (Object.keys(groups).length ? Object.entries(groups).map(([k, v]) => `<section class="month"><h2>${h(k)}</h2>${v.map(row).join('')}</section>`).join('') : '<p class="empty">All caught up.</p>');
 }
 
-// ---- stops
+// ---- suggestions
 const score = (st) => Object.keys(st.votes || {}).length;
-function stops() {
-  let list = state.stops.filter((x) => (ui.stopCountry === 'All' || x.country === ui.stopCountry) && (ui.stopCat === 'All' || x.category === ui.stopCat));
-  list.sort(ui.stopSort === 'votes' ? (a, b) => score(b) - score(a) || a.name.localeCompare(b.name)
-    : ui.stopSort === 'city' ? (a, b) => (a.city || '').localeCompare(b.city || '') : (a, b) => a.name.localeCompare(b.name));
-  const seg = (key, opts) => `<div class="seg" role="group">${opts.map((o) => `<button aria-pressed="${ui[key] === o}" data-act="ui" data-key="${key}" data-val="${h(o)}">${h(o)}</button>`).join('')}</div>`;
+const KIND_LABEL = { All: 'All', Place: 'Places', Food: 'Food', City: 'Cities', Stay: 'Stays', Other: 'Other' };
+const KIND_NEW = { All: 'Add a suggestion', Place: 'Suggest a place', Food: 'Suggest food', City: 'Suggest a city', Stay: 'Suggest a stay', Other: 'Add a suggestion' };
+const kindOf = (st) => st.kind || 'Place';
+const plannable = (st) => ['Place', 'Food'].includes(kindOf(st));
+
+function suggestions() {
+  const list = state.stops.filter((x) => ui.kind === 'All' || kindOf(x) === ui.kind);
+  list.sort(ui.stopSort === 'votes' ? (a, b) => score(b) - score(a) || a.name.localeCompare(b.name) : (a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const count = (k) => (k === 'All' ? state.stops.length : state.stops.filter((x) => kindOf(x) === k).length);
+  const seg = (key, opts, label = (o) => o) => `<div class="seg" role="group">${opts.map((o) => `<button aria-pressed="${ui[key] === o}" data-act="ui" data-key="${key}" data-val="${h(o)}">${h(label(o))}</button>`).join('')}</div>`;
   const planned = new Set(state.events.map((e) => e.stopId).filter(Boolean));
   const row = (st) => {
     const mine = !!(st.votes || {})[me];
+    const where = [st.city, st.country && st.country !== 'Either' ? st.country : ''].filter(Boolean).join(', ');
     return `<article class="stop">
       <button class="vote" aria-pressed="${mine}" data-act="vote" data-id="${h(st.id)}" aria-label="${mine ? 'Remove your vote for' : 'Vote for'} ${h(st.name)}"><span class="n">${score(st)}</span><span class="l">${mine ? 'voted' : 'vote'}</span></button>
       <div>
         <h3 class="name">${h(st.name)}</h3>
-        <div class="where"><span class="chip ${st.country === 'China' ? 'china' : 'japan'}">${h(st.city)}, ${h(st.country)}</span>${st.category ? `<span class="chip">${h(st.category)}</span>` : ''}${st.cost ? `<span class="chip">${h(st.cost)}</span>` : ''}</div>
+        <div class="where"><span class="chip">${h(kindOf(st))}</span>${where ? `<span class="muted small">${h(where)}</span>` : ''}${st.createdBy ? `<span class="muted small">· from ${h(st.createdBy)}</span>` : ''}</div>
         ${st.blurb ? `<p class="blurb">${h(st.blurb)}</p>` : ''}
         ${st.booking ? `<p class="booking">Book ahead: ${h(st.booking)}</p>` : ''}
         ${st.link ? `<p class="small"><a href="${h(safeUrl(st.link))}" target="_blank" rel="noopener">More info</a></p>` : ''}
         ${score(st) ? `<div class="voters">${Object.keys(st.votes).map(avatar).join('')}</div>` : ''}
       </div>
       <div class="side">
-        ${planned.has(st.id) ? '<span class="chip">In itinerary</span>' : `<button class="btn sm" data-act="plan-stop" data-id="${h(st.id)}">Add to itinerary</button>`}
+        ${!plannable(st) ? '' : planned.has(st.id) ? '<span class="chip">In itinerary</span>' : `<button class="btn sm" data-act="plan-stop" data-id="${h(st.id)}">Add to itinerary</button>`}
         <button class="icon-btn" data-act="edit" data-coll="stops" data-id="${h(st.id)}">Edit</button>
       </div>
     </article>`;
   };
-  return pageHead('Stops & votes',
-    'Anyone can suggest a place, and everyone votes for as many as they like. The most-voted ones make the itinerary; low-vote ones become free-day options for smaller groups.',
-    `<button class="btn primary" data-act="new" data-coll="stops">Suggest a stop</button>`)
-    + `<div class="filters">${seg('stopCountry', ['All', 'Japan', 'China'])}
-       <select data-act="ui-select" data-key="stopCat" aria-label="Category"><option>All</option>${CATEGORIES.map((c) => `<option ${ui.stopCat === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
-       <span class="muted small" style="margin-left:auto">Sort</span>${seg('stopSort', ['votes', 'city', 'name'])}</div>
-     <div class="stops">${list.length ? list.map(row).join('') : state.stops.length ? '<p class="empty">No stops match these filters.</p>' : '<p class="empty sheet">Nothing suggested yet. Add a place you want to go: a temple, a food market, a whole city. Everyone else can vote on it.</p>'}</div>`;
+  const kinds = ['All', ...KINDS].filter((k) => k === 'All' || k === ui.kind || count(k));
+  return pageHead('Suggestions',
+    'Anything you want the group to consider: a place, a food spot, a whole city, somewhere to stay. Vote for as many as you like.',
+    `<button class="btn primary" data-act="new-suggestion">${h(KIND_NEW[ui.kind] || KIND_NEW.All)}</button>`)
+    + (state.stops.length ? `<div class="filters">${seg('kind', kinds, (k) => `${KIND_LABEL[k]} ${count(k)}`)}<span class="spacer"></span>${seg('stopSort', ['votes', 'newest'], (o) => (o === 'votes' ? 'Most votes' : 'Newest'))}</div>` : '')
+    + `<div class="stops">${list.length ? list.map(row).join('') : state.stops.length ? `<p class="empty">No ${h(KIND_LABEL[ui.kind].toLowerCase())} yet.</p>` : `<div class="empty sheet"><p>Nothing suggested yet. What do you want to do?</p><p class="kind-starts">${KINDS.map((k) => `<button class="btn sm" data-act="new-suggestion" data-kind="${k}">${h(KIND_NEW[k])}</button>`).join('')}</p></div>`}</div>`;
 }
 
 // ---- itinerary
@@ -480,12 +478,12 @@ function itinerary() {
   return pageHead('Itinerary',
     'Times are local: Japan time in Japan, China time in China. Exported calendar events land at the right moment wherever your phone is.',
     `<button class="btn" onclick="window.print()">Print</button><button class="btn primary" data-act="new-event" data-day="1">Add event</button>`)
-    + `<section class="export sheet">
-        <h3>Put it in Google Calendar</h3>
+    + `<details class="export sheet">
+        <summary><h3>Put it in Google Calendar</h3></summary>
         <div class="row"><strong class="small" style="min-width:140px">Live subscription</strong><code>${h(calUrl)}</code><button class="btn sm" data-act="copy" data-text="${h(calUrl)}">Copy link</button></div>
         <p class="small muted">In Google Calendar on a computer: Other calendars, +, From URL, paste the link. It stays in sync as the plan changes (Google refreshes subscribed calendars every several hours). Works only once the site is deployed.</p>
         <div class="row"><strong class="small" style="min-width:140px">One-time file</strong><button class="btn sm" data-act="ics" data-kind="itinerary">Download itinerary (.ics)</button><span class="small muted">Import it at Settings, Import &amp; export. Re-importing updates events instead of duplicating them.</span></div>
-      </section>
+      </details>
       <nav class="daynav" aria-label="Jump to day">${nav.join('')}</nav>${out.join('')}`;
 }
 
@@ -493,7 +491,7 @@ function itinerary() {
 function crew() {
   const rows = state.crew.map((c) => {
     const done = READINESS.filter((r) => c.checks && c.checks[r.key]).length;
-    return `<tr><th scope="row">${avatar(c.name)} ${h(c.name)}${c.name === me ? ' <span class="muted small">(you)</span>' : ''}</th>
+    return `<tr><th scope="row">${avatar(c.name)} ${h(c.name)}${c.name === me ? ' <span class="muted small">(you)</span>' : ''} <button class="icon-btn" data-act="edit" data-coll="crew" data-id="${h(c.id)}" aria-label="Edit ${h(c.name)}">Edit</button></th>
       ${READINESS.map((r) => {
         const on = !!(c.checks && c.checks[r.key]);
         return `<td><button class="tick" aria-pressed="${on}" data-act="check" data-id="${h(c.id)}" data-key="${r.key}" aria-label="${h(c.name)}: ${h(r.label)}">✓</button></td>`;
@@ -501,13 +499,19 @@ function crew() {
   }).join('');
   return pageHead('Crew',
     'Tick off your own row as you go. The group can see at a glance who still needs a visa, a flight or a data plan.',
-    `<button class="btn primary" data-act="new" data-coll="crew">Add person</button>`)
+    `<button class="btn" data-act="new" data-coll="crew">Add person</button><button class="btn primary" data-act="new" data-coll="flights">Add my flight</button>`)
     + (state.crew.length ? `<div class="matrix-wrap"><table class="matrix"><thead><tr><th></th>${READINESS.map((r) => `<th scope="col">${h(r.label)}</th>`).join('')}<th scope="col">Done</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="empty sheet">Add everyone who\'s coming. Each person can then pick their name under "You are".</p>')
-    + `<section class="section"><h2>Who's coming (${state.crew.length})</h2><ul class="crew-list">${state.crew.map((c) => `<li>${avatar(c.name)}<span class="grow"><strong>${h(c.name)}</strong>${c.home ? ` <span class="muted small">flying from ${h(c.home)}</span>` : ''}${c.notes ? `<br><span class="small muted">${h(c.notes)}</span>` : ''}</span><button class="icon-btn" data-act="edit" data-coll="crew" data-id="${h(c.id)}">Edit</button></li>`).join('')}</ul></section>`;
+    + `<section class="section"><h2>Flights</h2>${flightBoards()}</section>`;
 }
 
 // ---- flights
 function flights() {
+  return pageHead('Flights',
+    'Everyone adds their own flights once booked, so the group knows who lands when and can share rides from the airport. Times are local to each airport.',
+    `<button class="btn primary" data-act="new" data-coll="flights">Add my flight</button>`) + flightBoards();
+}
+function flightBoards() {
+  if (!state.flights.length) return '<p class="muted">No flights added yet. Once you book, hit "Add my flight" so the group can see who lands when.</p>';
   const legs = ['Outbound', 'Within the trip', 'Return'];
   const fmtDT = (v) => (v ? new Date(v + 'Z').toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
   const table = (leg) => {
@@ -519,10 +523,7 @@ function flights() {
   };
   const booked = new Set(state.flights.filter((f) => f.leg !== 'Within the trip').map((f) => f.person));
   const missing = state.crew.filter((c) => !booked.has(c.name)).map((c) => c.name);
-  return pageHead('Flights',
-    'Everyone adds their own flights once booked, so the group knows who lands when and can share rides from the airport. Times are local to each airport.',
-    `<button class="btn primary" data-act="new" data-coll="flights">Add my flight</button>`)
-    + (missing.length && state.crew.length ? `<p class="small" style="margin-bottom:12px">Still to add flights: ${missing.map(h).join(', ')}</p>` : '')
+  return (missing.length && state.crew.length ? `<p class="small" style="margin-bottom:12px">Still to add flights: ${missing.map(h).join(', ')}</p>` : '')
     + legs.map((l) => `<section class="section"><h2>${l === 'Outbound' ? 'Arrivals in Japan' : l === 'Return' ? 'Flights home' : 'Within the trip'}</h2>${table(l)}</section>`).join('');
 }
 
@@ -577,7 +578,7 @@ const dayOptions = () => {
 const SCHEMAS = {
   crew: { title: 'Person', fields: [['name', 'Name', 'text', { required: true }], ['home', 'Home airport', 'text', { placeholder: 'e.g. DTW' }], ['notes', 'Notes', 'textarea', { placeholder: 'Dietary needs, arriving late, etc.' }]] },
   deadlines: { title: 'Deadline', fields: [['title', 'What needs doing', 'text', { required: true }], ['offset', 'Days before the trip starts', 'number', { hint: 'Use a negative number for during the trip. Leave blank if you set a fixed date.' }], ['date', 'Or a fixed date', 'date', { hint: 'Overrides "days before".' }], ['category', 'Category', 'select', { options: ['Group', 'Docs', 'Flights', 'Stays', 'Tickets', 'Transport', 'Money'] }], ['detail', 'Details', 'textarea']] },
-  stops: { title: 'Stop', fields: [['name', 'Place or activity', 'text', { required: true }], ['city', 'City', 'text', { required: true }], ['country', 'Country', 'select', { options: ['Japan', 'China'] }], ['category', 'Category', 'select', { options: CATEGORIES }], ['cost', 'Cost', 'select', { options: ['Free', '$', '$$', '$$$'] }], ['blurb', 'Why go', 'textarea'], ['booking', 'Book-ahead note', 'text'], ['link', 'Link', 'text', { placeholder: 'https://' }]] },
+  stops: { title: 'Suggestion', fields: [['kind', 'What kind', 'select', { options: KINDS.map((k) => [k, { Place: 'Place or activity', Food: 'Food or drink', City: 'City to visit', Stay: 'Place to stay', Other: 'Something else' }[k]]) }], ['name', 'Your suggestion', 'text', { required: true, placeholder: 'e.g. Fushimi Inari, Chengdu, a ryokan night' }], ['city', 'Where', 'text', { half: true, placeholder: 'City or area, if you know' }], ['country', 'Country', 'select', { half: true, options: ['Japan', 'China', 'Either'] }], ['blurb', 'Why', 'textarea'], ['link', 'Link', 'text', { placeholder: 'https://' }]] },
   events: { title: 'Event', fields: [['title', 'What', 'text', { required: true }], ['day', 'Day', 'select', { options: dayOptions }], ['start', 'Starts', 'time', { half: true }], ['end', 'Ends', 'time', { half: true }], ['location', 'Where', 'text'], ['who', 'Who', 'text', { placeholder: 'Everyone, or names' }], ['notes', 'Notes', 'textarea'], ['country', 'Time zone', 'select', { options: [['', 'Same as that day\'s city'], ['Japan', 'Japan time'], ['China', 'China time']], hint: 'Only change for travel days, e.g. a flight leaving Japan on a China day.' }]] },
   flights: { title: 'Flight', fields: [['person', 'Who', 'select', { options: () => crewNames(), required: true }], ['leg', 'Which leg', 'select', { options: ['Outbound', 'Within the trip', 'Return'] }], ['airline', 'Airline', 'text', { half: true }], ['flightNo', 'Flight number', 'text', { half: true }], ['from', 'From (airport)', 'text', { half: true }], ['to', 'To (airport)', 'text', { half: true }], ['depart', 'Departs (local time)', 'datetime-local'], ['arrive', 'Arrives (local time)', 'datetime-local']] },
   dateIdeas: { title: 'Date suggestion', fields: [['start', 'First day', 'date', { required: true, half: true }], ['end', 'Last day', 'date', { required: true, half: true }], ['note', 'Why these dates?', 'textarea', { placeholder: 'e.g. Gives everyone a week after graduation parties' }]] },
@@ -691,6 +692,7 @@ document.addEventListener('click', async (e) => {
 
   if (act === 'new') openForm(coll);
   else if (act === 'edit') openForm(coll, find(coll));
+  else if (act === 'new-suggestion') openForm('stops', null, { kind: t.dataset.kind || (ui.kind === 'All' ? 'Place' : ui.kind) });
   else if (act === 'new-event') openForm('events', null, { day: Number(t.dataset.day) });
   else if (act === 'add-me') addMe();
   else if (act === 'my-dates') {
