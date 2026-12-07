@@ -1,6 +1,6 @@
 import {
   applyOps, emptyState, dayDate, tripLength, cityForDay, dueDate, addDays, parseDate,
-  buildICS, googleCalLink,
+  daysBetween, buildICS, googleCalLink,
 } from './shared/core.js';
 import { READINESS, CATEGORIES, seedState } from './shared/seed.js';
 
@@ -150,7 +150,7 @@ const initials = (n) => String(n).split(/\s+/).map((w) => w[0]).join('').slice(0
 const avatar = (n) => `<span class="avatar" style="background:${color(n)}" title="${h(n)}">${h(initials(n))}</span>`;
 
 // ---------------------------------------------------------------- rendering
-const views = { overview, deadlines, stops, itinerary, crew, flights, notes, settings };
+const views = { overview, dates, deadlines, stops, itinerary, crew, flights, notes, settings };
 
 function render() {
   const route = (location.hash || '#overview').slice(1).split('/')[0];
@@ -223,13 +223,16 @@ function overview() {
   return `
   <section class="hero">
     <h1>${h(s.tripName || 'Our trip')}</h1>
-    <p class="dates">${s.startDate ? `${longDay(s.startDate)} to ${longDay(end)}, ${fmt(end, { year: 'numeric' })}. ${len} days, ${stops.length} cities.` : 'Set your dates in Trip settings.'} ${countdown}</p>
-    ${s.datesTentative ? '<a class="tentative" href="#settings">These are placeholder dates. Set your real dates in Trip settings.</a>' : ''}
+    <p class="dates">${s.startDate ? `${longDay(s.startDate)} to ${longDay(end)}, ${fmt(end, { year: 'numeric' })}. ${len} days${stops.length ? `, ${stops.length} cities` : ''}.` : 'Set your dates on the Dates page.'} ${countdown}</p>
+    ${s.datesTentative ? '<a class="tentative" href="#dates">Dates aren\'t locked yet. Suggest dates or vote on the Dates page.</a>' : ''}
   </section>
-  <section class="route sheet" aria-label="Route">
+  ${stops.length ? `<section class="route sheet" aria-label="Route">
     <div class="route-track">${stops.map(station).join('')}${home}</div>
     <div class="route-legend"><span><i style="background:var(--japan)"></i>Japan</span><span><i style="background:var(--china)"></i>China</span><span><i style="background:repeating-linear-gradient(90deg,var(--japan) 0 6px,transparent 6px 9px,var(--china) 9px 15px,transparent 15px 18px)"></i>Flight between countries</span></div>
-  </section>
+  </section>` : `<section class="route sheet route-empty" aria-label="Route">
+    <h2>No cities yet</h2>
+    <p class="muted">Everything starts from scratch. Suggest places on <a href="#stops">Stops &amp; votes</a>, vote for the ones you want, then add the winning cities to the route in <a href="#settings">Trip settings</a>.</p>
+  </section>`}
   <div class="ov-grid">
     <section>
       <h2>Coming up <a href="#deadlines">All deadlines</a></h2>
@@ -252,7 +255,7 @@ function overview() {
     <section>
       <h2>Most wanted stops <a href="#stops">Vote</a></h2>
       <ul class="mini-list sheet" style="padding:4px 16px">
-        ${top.length ? top.map((t) => `<li><span class="date">${score(t)} vote${score(t) === 1 ? '' : 's'}</span><span class="grow">${h(t.name)} <span class="muted small">${h(t.city)}</span></span></li>`).join('') : '<li class="muted">No votes yet. Head to Stops and vote for what you want to do.</li>'}
+        ${top.length ? top.map((t) => `<li><span class="date">${score(t)} vote${score(t) === 1 ? '' : 's'}</span><span class="grow">${h(t.name)} <span class="muted small">${h(t.city)}</span></span></li>`).join('') : (state.stops.length ? '<li class="muted">No votes yet. Head to Stops and vote for what you want to do.</li>' : '<li class="muted">No places suggested yet. <a href="#stops">Suggest the first one</a>.</li>')}
       </ul>
     </section>
     <section>
@@ -260,6 +263,107 @@ function overview() {
       ${pinned.length ? pinned.map((n) => `<div class="note sheet pinned"><p class="text">${h(n.text)}</p></div>`).join('') : '<p class="muted">Nothing pinned yet.</p>'}
     </section>
   </div>`;
+}
+
+// ---- dates
+const rangeLabel = (a, b) => `${longDay(a)} to ${longDay(b)}`;
+const rangeDays = (a, b) => daysBetween(a, b) + 1;
+/** A person's days with the group; anyone who hasn't said otherwise is on the group dates. */
+const personRange = (c) => (c.from && c.to ? { from: c.from, to: c.to, own: true } : { from: S().startDate, to: S().endDate || dayDate(S(), tripLength(S())), own: false });
+const isHere = (c, date) => {
+  const r = personRange(c);
+  return !r.from || !r.to || (date >= r.from && date <= r.to);
+};
+
+function dates() {
+  const s = S();
+  const end = s.startDate ? dayDate(s, tripLength(s)) : '';
+  const ideas = [...(state.dateIdeas || [])].sort((a, b) => score(b) - score(a) || a.start.localeCompare(b.start));
+  const idea = (d) => {
+    const mine = !!(d.votes || {})[me];
+    const current = d.start === s.startDate && d.end === end;
+    return `<article class="stop">
+      <button class="vote" aria-pressed="${mine}" data-act="date-vote" data-id="${h(d.id)}" aria-label="${mine ? 'Remove your vote for' : 'Vote for'} ${h(rangeLabel(d.start, d.end))}"><span class="n">${score(d)}</span><span class="l">${mine ? 'works' : 'vote'}</span></button>
+      <div>
+        <h3 class="name">${h(rangeLabel(d.start, d.end))}</h3>
+        <div class="where"><span class="chip">${rangeDays(d.start, d.end)} days</span>${current ? '<span class="chip japan">Current plan</span>' : ''}${d.createdBy ? `<span class="muted small">Suggested by ${h(d.createdBy)}</span>` : ''}</div>
+        ${d.note ? `<p class="blurb">${h(d.note)}</p>` : ''}
+        ${score(d) ? `<div class="voters">${Object.keys(d.votes).map(avatar).join('')}</div>` : ''}
+      </div>
+      <div class="side">
+        ${current ? '' : `<button class="btn sm" data-act="use-dates" data-id="${h(d.id)}">Use these dates</button>`}
+        <button class="icon-btn" data-act="edit" data-coll="dateIdeas" data-id="${h(d.id)}">Edit</button>
+      </div>
+    </article>`;
+  };
+
+  return pageHead('Dates',
+    'MSU and U-M graduations are May 7–9, 2027. The plan is to leave about two weeks later, on a Tuesday or Wednesday, for about two weeks. Suggest a window, vote for every one that works for you, and add your own dates if you\'re arriving late or leaving early.',
+    `<button class="btn" data-act="my-dates">Set my dates</button><button class="btn primary" data-act="new" data-coll="dateIdeas">Suggest dates</button>`)
+    + `<section class="plan-dates sheet">
+        <div><span class="small muted">The plan right now</span>
+          <p class="big">${s.startDate ? h(rangeLabel(s.startDate, end)) : 'No dates yet'}</p>
+          <p class="small muted">${s.startDate ? `${tripLength(s)} days. ` : ''}${s.datesTentative ? 'Not locked: still open to suggestions.' : 'Locked in. Book flights around these.'}</p></div>
+        <button class="btn ${s.datesTentative ? 'primary' : ''}" data-act="lock-dates">${s.datesTentative ? 'Lock these dates' : 'Reopen dates'}</button>
+      </section>
+      <section class="section"><h2>Suggested dates</h2>
+        <div class="stops">${ideas.length ? ideas.map(idea).join('') : '<p class="empty">No suggestions yet.</p>'}</div>
+      </section>
+      <section class="section"><h2>Everyone's dates</h2>${whoWhen()}</section>`;
+}
+
+function whoWhen() {
+  const s = S();
+  if (!state.crew.length) return '<p class="empty sheet">Nobody has added their name yet. Pick "Add me…" under "You are", then set your dates.</p>';
+  const tripEnd = s.startDate ? dayDate(s, tripLength(s)) : '';
+  const people = state.crew.map((c) => ({ c, ...personRange(c) })).filter((p) => p.from && p.to);
+  if (!people.length) return '<p class="empty sheet">Set the trip dates first.</p>';
+
+  // Summary: when is the whole crew together, and who differs from the group dates.
+  const latestStart = people.reduce((m, p) => (p.from > m ? p.from : m), people[0].from);
+  const earliestEnd = people.reduce((m, p) => (p.to < m ? p.to : m), people[0].to);
+  const together = latestStart <= earliestEnd
+    ? `<p><strong>All ${people.length} of us overlap ${h(rangeLabel(latestStart, earliestEnd))}</strong> <span class="muted">(${rangeDays(latestStart, earliestEnd)} days).</span></p>`
+    : `<p><strong>There's no day when all ${people.length} of us are there.</strong> <span class="muted">Worth sorting out before anyone books.</span></p>`;
+  const diffs = [];
+  for (const p of people.filter((x) => x.own)) {
+    if (s.startDate && p.from > s.startDate) diffs.push(`${h(p.c.name)} joins ${h(longDay(p.from))}, ${daysBetween(s.startDate, p.from)} day${daysBetween(s.startDate, p.from) === 1 ? '' : 's'} after the group`);
+    if (s.startDate && p.from < s.startDate) diffs.push(`${h(p.c.name)} gets there ${h(longDay(p.from))}, ${daysBetween(p.from, s.startDate)} day${daysBetween(p.from, s.startDate) === 1 ? '' : 's'} early`);
+    if (tripEnd && p.to < tripEnd) diffs.push(`${h(p.c.name)} heads home ${h(longDay(p.to))}, ${daysBetween(p.to, tripEnd)} day${daysBetween(p.to, tripEnd) === 1 ? '' : 's'} early`);
+    if (tripEnd && p.to > tripEnd) diffs.push(`${h(p.c.name)} stays until ${h(longDay(p.to))}, ${daysBetween(tripEnd, p.to)} day${daysBetween(tripEnd, p.to) === 1 ? '' : 's'} after`);
+  }
+  const unset = people.filter((p) => !p.own).map((p) => p.c.name);
+
+  // Timeline from the earliest to the latest day anyone is there, with the group dates shaded.
+  let lo = people.reduce((m, p) => (p.from < m ? p.from : m), s.startDate || people[0].from);
+  let hi = people.reduce((m, p) => (p.to > m ? p.to : m), tripEnd || people[0].to);
+  const span = rangeDays(lo, hi);
+  const pct = (iso) => (daysBetween(lo, iso) / span) * 100;
+  const band = s.startDate ? `<span class="tl-trip" style="left:${pct(s.startDate)}%;width:${(rangeDays(s.startDate, tripEnd) / span) * 100}%"></span>` : '';
+  const ticks = [];
+  for (let i = 0; i < span; i += span > 24 ? 7 : span > 10 ? 3 : 1) ticks.push(`<span style="left:${(i / span) * 100}%">${h(short(addDays(lo, i)))}</span>`);
+  const row = (p) => {
+    const cls = !p.own ? 'unset' : p.c.datesStatus === 'firm' ? 'firm' : 'maybe';
+    const label = !p.own ? 'Group dates (not set)' : `${short(p.from)} to ${short(p.to)}${p.c.datesStatus === 'firm' ? ', firm' : ', tentative'}`;
+    return `<div class="tl-row">
+      <div class="tl-name">${avatar(p.c.name)}<span><strong>${h(p.c.name)}</strong>${p.c.name === me ? ' <span class="muted small">(you)</span>' : ''}<br><span class="small muted">${h(label)}</span></span></div>
+      <div class="tl-track">${band}<span class="tl-bar ${cls}" style="left:${pct(p.from)}%;width:${(rangeDays(p.from, p.to) / span) * 100}%" title="${h(p.c.name)}: ${h(rangeLabel(p.from, p.to))}"></span></div>
+      <button class="icon-btn" data-act="edit-dates" data-id="${h(p.c.id)}" aria-label="Edit ${h(p.c.name)}'s dates">Edit</button>
+      ${p.c.datesNote ? `<p class="tl-note small">${h(p.c.datesNote)}</p>` : ''}
+    </div>`;
+  };
+  people.sort((a, b) => (a.own === b.own ? a.from.localeCompare(b.from) || a.c.name.localeCompare(b.c.name) : a.own ? -1 : 1));
+
+  return `<div class="sheet who-when">
+      ${together}
+      ${diffs.length ? `<ul class="small">${diffs.map((d) => `<li>${d}</li>`).join('')}</ul>` : ''}
+      ${unset.length ? `<p class="small muted">No dates yet, so shown on the group dates: ${unset.map(h).join(', ')}.</p>` : ''}
+    </div>
+    <div class="timeline">
+      <div class="tl-row tl-axis"><div></div><div class="tl-ticks">${ticks.join('')}</div><div></div></div>
+      ${people.map(row).join('')}
+    </div>
+    <p class="small muted tl-legend"><span><i class="tl-bar firm"></i>Firm</span><span><i class="tl-bar maybe"></i>Tentative</span><span><i class="tl-bar unset"></i>Not set yet</span><span><i class="tl-trip"></i>Group dates</span></p>`;
 }
 
 // ---- deadlines
@@ -331,12 +435,12 @@ function stops() {
     </article>`;
   };
   return pageHead('Stops & votes',
-    'Everyone votes for as many places as they like. The most-voted ones make the itinerary; low-vote ones become free-day options for smaller groups.',
+    'Anyone can suggest a place, and everyone votes for as many as they like. The most-voted ones make the itinerary; low-vote ones become free-day options for smaller groups.',
     `<button class="btn primary" data-act="new" data-coll="stops">Suggest a stop</button>`)
     + `<div class="filters">${seg('stopCountry', ['All', 'Japan', 'China'])}
        <select data-act="ui-select" data-key="stopCat" aria-label="Category"><option>All</option>${CATEGORIES.map((c) => `<option ${ui.stopCat === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
        <span class="muted small" style="margin-left:auto">Sort</span>${seg('stopSort', ['votes', 'city', 'name'])}</div>
-     <div class="stops">${list.length ? list.map(row).join('') : '<p class="empty">No stops match these filters.</p>'}</div>`;
+     <div class="stops">${list.length ? list.map(row).join('') : state.stops.length ? '<p class="empty">No stops match these filters.</p>' : '<p class="empty sheet">Nothing suggested yet. Add a place you want to go: a temple, a food market, a whole city. Everyone else can vote on it.</p>'}</div>`;
 }
 
 // ---- itinerary
@@ -354,10 +458,11 @@ function itinerary() {
     const date = dayDate(s, d);
     const city = cityForDay(s, d);
     const evs = (byDay[d] || []).sort((a, b) => (a.start || '00:00').localeCompare(b.start || '00:00'));
-    const cls = city.country === 'China' ? 'china' : 'japan';
+    const cls = city.city ? (city.country === 'China' ? 'china' : 'japan') : '';
+    const away = state.crew.filter((c) => !isHere(c, date));
     nav.push(`<a href="#itinerary/${d}" class="${cls}" data-act="goto-day" data-day="${d}">${d}</a>`);
     out.push(`<section class="day ${date === today ? 'today' : ''}" id="day-${d}">
-      <div class="day-head"><span class="num">${d}</span><span class="date">${h(longDay(date))}</span><span class="chip ${cls}">${h(city.city)}</span>${d === len ? '<span class="chip">Fly home</span>' : ''}<span class="spacer"></span><button class="btn sm" data-act="new-event" data-day="${d}">Add event</button></div>
+      <div class="day-head"><span class="num">${d}</span><span class="date">${h(longDay(date))}</span>${city.city ? `<span class="chip ${cls}">${h(city.city)}</span>` : '<span class="chip">City TBD</span>'}${d === len ? '<span class="chip">Fly home</span>' : ''}${away.length ? `<span class="chip" title="Not here: ${h(away.map((c) => c.name).join(', '))}">${state.crew.length - away.length} of ${state.crew.length} here</span>` : ''}<span class="spacer"></span><button class="btn sm" data-act="new-event" data-day="${d}">Add event</button></div>
       ${evs.length ? evs.map((e) => `<div class="ev">
         <div class="time">${e.start ? timeRange(e.start, e.end) : 'All day'}</div>
         <div>
@@ -434,11 +539,14 @@ function notes() {
 // ---- settings
 function settings() {
   const s = S();
-  return pageHead('Trip settings', 'Changing the start date or nights shifts every itinerary day and deadline automatically.')
+  return pageHead('Trip settings', 'Changing the dates shifts every itinerary day and deadline automatically. The group can suggest and vote on dates on the <a href="#dates">Dates</a> page.')
     + `<form class="form-grid" data-form="settings">
       <label class="field"><span>Trip name</span><input type="text" name="tripName" value="${h(s.tripName)}"></label>
       <label class="small"><input type="checkbox" name="datesTentative" ${s.datesTentative ? 'checked' : ''}> Dates are still a placeholder (shows a reminder on the overview)</label>
-      <label class="field"><span>Arrival day in the first city (Day 1)</span><input type="date" name="startDate" value="${h(s.startDate)}"><span class="hint">Flights from the US usually leave the day before and cross the date line.</span></label>
+      <div class="two">
+        <label class="field"><span>First day of the trip (Day 1)</span><input type="date" name="startDate" value="${h(s.startDate)}"><span class="hint">Flights from the US usually leave the day before and cross the date line.</span></label>
+        <label class="field"><span>Last day (flying home)</span><input type="date" name="endDate" value="${h(s.endDate)}"></label>
+      </div>
       <div class="field"><span>Route</span>
         <div class="route-edit">${(s.route || []).map((r, i) => `<div class="route-row">
           <input type="text" name="city-${i}" value="${h(r.city)}" aria-label="City ${i + 1}">
@@ -446,7 +554,7 @@ function settings() {
           <input type="number" min="0" max="30" name="nights-${i}" value="${h(r.nights)}" aria-label="Nights in ${h(r.city)}">
           <span><button type="button" class="icon-btn" data-act="route-move" data-i="${i}" data-dir="-1" aria-label="Move up">Up</button><button type="button" class="icon-btn" data-act="route-del" data-i="${i}">Remove</button></span>
         </div>`).join('')}</div>
-        <span class="hint">City, country, nights. Events stay on their day number, so check the itinerary after reordering cities.</span>
+        ${(s.route || []).length ? '' : '<p class="muted small">No cities yet. Add them once the group has voted on stops.</p>'}<span class="hint">City, country, nights. Events stay on their day number, so check the itinerary after reordering cities.</span>
         <div><button type="button" class="btn sm" data-act="route-add">Add city</button></div>
       </div>
       <div><button class="btn primary">Save settings</button></div>
@@ -472,6 +580,8 @@ const SCHEMAS = {
   stops: { title: 'Stop', fields: [['name', 'Place or activity', 'text', { required: true }], ['city', 'City', 'text', { required: true }], ['country', 'Country', 'select', { options: ['Japan', 'China'] }], ['category', 'Category', 'select', { options: CATEGORIES }], ['cost', 'Cost', 'select', { options: ['Free', '$', '$$', '$$$'] }], ['blurb', 'Why go', 'textarea'], ['booking', 'Book-ahead note', 'text'], ['link', 'Link', 'text', { placeholder: 'https://' }]] },
   events: { title: 'Event', fields: [['title', 'What', 'text', { required: true }], ['day', 'Day', 'select', { options: dayOptions }], ['start', 'Starts', 'time', { half: true }], ['end', 'Ends', 'time', { half: true }], ['location', 'Where', 'text'], ['who', 'Who', 'text', { placeholder: 'Everyone, or names' }], ['notes', 'Notes', 'textarea'], ['country', 'Time zone', 'select', { options: [['', 'Same as that day\'s city'], ['Japan', 'Japan time'], ['China', 'China time']], hint: 'Only change for travel days, e.g. a flight leaving Japan on a China day.' }]] },
   flights: { title: 'Flight', fields: [['person', 'Who', 'select', { options: () => crewNames(), required: true }], ['leg', 'Which leg', 'select', { options: ['Outbound', 'Within the trip', 'Return'] }], ['airline', 'Airline', 'text', { half: true }], ['flightNo', 'Flight number', 'text', { half: true }], ['from', 'From (airport)', 'text', { half: true }], ['to', 'To (airport)', 'text', { half: true }], ['depart', 'Departs (local time)', 'datetime-local'], ['arrive', 'Arrives (local time)', 'datetime-local']] },
+  dateIdeas: { title: 'Date suggestion', fields: [['start', 'First day', 'date', { required: true, half: true }], ['end', 'Last day', 'date', { required: true, half: true }], ['note', 'Why these dates?', 'textarea', { placeholder: 'e.g. Gives everyone a week after graduation parties' }]] },
+  myDates: { title: 'Dates', coll: 'crew', noDelete: true, fields: [['from', 'First day with the group', 'date', { half: true }], ['to', 'Last day with the group', 'date', { half: true }], ['datesStatus', 'How sure?', 'select', { options: [['maybe', 'Tentative, still figuring it out'], ['firm', 'Firm, booked or certain']] }], ['datesNote', 'Anything the group should know', 'textarea', { placeholder: 'e.g. Have to be back for work on June 7, so I\'m leaving from Beijing early' }]] },
   notes: { title: 'Note', fields: [['text', 'Note', 'textarea', { required: true }], ['pinned', 'Pin to overview', 'checkbox']] },
 };
 
@@ -491,11 +601,12 @@ function fieldHTML([name, label, type, o = {}], val) {
 }
 
 let modalSubmit = null;
-function openForm(coll, item = null, preset = {}) {
-  const schema = SCHEMAS[coll];
+function openForm(kind, item = null, preset = {}) {
+  const schema = SCHEMAS[kind];
+  const coll = schema.coll || kind;
   const data = { ...preset, ...(item || {}) };
   if (coll === 'flights' && !data.person) data.person = me;
-  $('#modal-title').textContent = `${item ? 'Edit' : 'Add'} ${schema.title.toLowerCase()}`;
+  $('#modal-title').textContent = kind === 'myDates' ? (item.name === me ? 'Your dates' : `${item.name}'s dates`) : `${item ? 'Edit' : 'Add'} ${schema.title.toLowerCase()}`;
   const parts = [];
   const fs = schema.fields;
   for (let i = 0; i < fs.length; i++) {
@@ -506,7 +617,7 @@ function openForm(coll, item = null, preset = {}) {
   }
   $('#modal-body').innerHTML = parts.join('');
   const del = $('#modal-delete');
-  del.hidden = !item;
+  del.hidden = !item || !!schema.noDelete;
   del.onclick = () => {
     if (!confirm(`Delete "${item.title || item.name || item.text?.slice(0, 40) || 'this'}" for everyone?`)) return;
     $('#modal').close();
@@ -523,10 +634,14 @@ function openForm(coll, item = null, preset = {}) {
       else out[name] = el.value.trim();
     }
     if (coll === 'events') out.day = Number(out.day);
+    const [a, b] = kind === 'myDates' ? [out.from, out.to] : kind === 'dateIdeas' ? [out.start, out.end] : [];
+    if (a && b && b < a) { toast('The last day is before the first day'); return false; }
+    if (kind === 'myDates' && !!a !== !!b) { toast('Add both days, or clear both to use the group dates'); return false; }
+    if (kind === 'dateIdeas' && !item) out.votes = me ? { [me]: true } : {};
     if (preset.stopId) out.stopId = preset.stopId;
-    if (coll === 'crew' && !item && crewNames().includes(out.name)) { toast('That name is already on the crew'); return false; }
-    if (coll === 'crew' && item && item.name !== out.name && me === item.name) { me = out.name; LS.set(LS.who, me); }
-    commit([{ op: 'upsert', coll, item: out }], item ? 'Saved' : 'Added');
+    if (kind === 'crew' && !item && crewNames().includes(out.name)) { toast('That name is already on the crew'); return false; }
+    if (kind === 'crew' && item && item.name !== out.name && me === item.name) { me = out.name; LS.set(LS.who, me); }
+    commit([{ op: 'upsert', coll, item: out }], item ? 'Saved' : kind === 'dateIdeas' ? 'Suggested' : 'Added');
     return true;
   };
   $('#modal').showModal();
@@ -572,12 +687,26 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-act]');
   if (!t || t.tagName === 'SELECT') return;
   const { act, id, coll } = t.dataset;
-  const find = (c) => state[c].find((x) => x.id === id);
+  const find = (c) => (state[c] || []).find((x) => x.id === id);
 
   if (act === 'new') openForm(coll);
   else if (act === 'edit') openForm(coll, find(coll));
   else if (act === 'new-event') openForm('events', null, { day: Number(t.dataset.day) });
   else if (act === 'add-me') addMe();
+  else if (act === 'my-dates') {
+    if (!me) { toast('Pick your name first'); return addMe(); }
+    const c = state.crew.find((x) => x.name === me);
+    if (!c) return addMe();
+    openForm('myDates', c);
+  } else if (act === 'edit-dates') openForm('myDates', find('crew'));
+  else if (act === 'date-vote') {
+    if (!me) { toast('Pick your name first'); return addMe(); }
+    const on = !(find('dateIdeas').votes || {})[me];
+    commit([{ op: 'mapSet', coll: 'dateIdeas', id, field: 'votes', key: me, value: on }], on ? 'Vote added' : 'Vote removed');
+  } else if (act === 'use-dates') {
+    const d = find('dateIdeas');
+    commit([{ op: 'settings', patch: { startDate: d.start, endDate: d.end } }], 'Trip dates updated for everyone');
+  } else if (act === 'lock-dates') commit([{ op: 'settings', patch: { datesTentative: !S().datesTentative } }], S().datesTentative ? 'Dates locked' : 'Dates reopened');
   else if (act === 'dl-done') commit([{ op: 'upsert', coll: 'deadlines', item: { id, done: t.checked } }], t.checked ? 'Marked done' : 'Reopened');
   else if (act === 'toggle-done') { ui.showDone = !ui.showDone; render(); }
   else if (act === 'ui') { ui[t.dataset.key] = t.dataset.val; render(); }
@@ -648,7 +777,10 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const kind = f.dataset.form;
   if (kind === 'settings') {
-    commit([{ op: 'settings', patch: { tripName: f.elements.tripName.value.trim(), datesTentative: f.elements.datesTentative.checked, startDate: f.elements.startDate.value, route: readRouteForm() } }], 'Settings saved');
+    const startDate = f.elements.startDate.value;
+    const endDate = f.elements.endDate.value;
+    if (startDate && endDate && endDate < startDate) { toast('The last day is before the first day'); return; }
+    commit([{ op: 'settings', patch: { tripName: f.elements.tripName.value.trim(), datesTentative: f.elements.datesTentative.checked, startDate, endDate, route: readRouteForm() } }], 'Settings saved');
   } else if (kind === 'note') {
     const text = f.elements.text.value.trim();
     if (!text) return;

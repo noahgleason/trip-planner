@@ -1,7 +1,7 @@
 // Shared by the browser and the Netlify Function, so both apply edits the same way.
 
-export const COLLECTIONS = ['crew', 'deadlines', 'stops', 'events', 'flights', 'notes'];
-const MAP_FIELDS = { crew: ['checks'], stops: ['votes'], deadlines: [] };
+export const COLLECTIONS = ['crew', 'deadlines', 'stops', 'events', 'flights', 'notes', 'dateIdeas'];
+const MAP_FIELDS = { crew: ['checks'], stops: ['votes'], dateIdeas: ['votes'], deadlines: [] };
 const MAX_ITEMS = 600;
 const MAX_STR = 3000;
 
@@ -95,11 +95,17 @@ export function addDays(iso, n) {
 export function dayDate(settings, day) {
   return addDays(settings.startDate, day - 1);
 }
+export function daysBetween(a, b) {
+  return Math.round((parseDate(b) - parseDate(a)) / 86400000);
+}
+/** Trip length in days, counting both the arrival and the flight-home day. */
 export function tripLength(settings) {
+  if (settings.startDate && settings.endDate) return Math.max(1, daysBetween(settings.startDate, settings.endDate) + 1);
   const nights = (settings.route || []).reduce((a, r) => a + (Number(r.nights) || 0), 0);
   return nights + 1;
 }
-/** Which stop on the route a given day belongs to (departure day belongs to the last city). */
+/** Which stop on the route a given day belongs to (departure day belongs to the last city).
+ *  Days the route doesn't cover yet come back with an empty city. */
 export function cityForDay(settings, day) {
   const route = settings.route || [];
   let acc = 0;
@@ -107,7 +113,9 @@ export function cityForDay(settings, day) {
     acc += Number(r.nights) || 0;
     if (day <= acc) return r;
   }
-  return route[route.length - 1] || { city: '', country: 'Japan' };
+  const last = route[route.length - 1];
+  if (last && day === acc + 1) return last;
+  return { city: '', country: last ? last.country : 'Japan' };
 }
 export function dueDate(settings, d) {
   if (d.date) return d.date;
